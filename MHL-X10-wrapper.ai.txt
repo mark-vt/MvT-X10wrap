@@ -1,0 +1,146 @@
+GEMINI
+
+Gibt es für ein priviligiert ausgeführtes, im Hintergrund laufendes Programm unter Kubuntu 26.04 LTS unter Wayland  die Möglichkeit herauszufinden, welches Programm gerade im Focus ist und gedrückte Tasten empfängt?
+
+ich habe ja gernichts dagegen, offizielle Schnittstellen zu verwenden. Der Weg zum Ziel ist mir egal. Ich will in meinem, von systemd gestarteten TV-Fernbedienungsprogramm, einfach nur die Tastenzuordnung der Fernbedienung an das jeweils laufene Programm anpassen
+
+
+
+ gibt es für ein priviligiert ausgeführtes, im Hintergrund laufendes Programm unter Kubuntu 26.04 LTS unter Wayland  die Möglichkeit herauszufinden, welches Programm gerade im Focus ist und gedrückte Tasten empfängt?
+
+Unter Wayland (und damit auch unter Kubuntu 26.04 LTS mit KDE Plasma) ist das standardmäßig nicht möglich – selbst für Programme, die mit Administratorrechten (privilegiert) im Hintergrund laufen.
+
+Das liegt am grundlegenden Sicherheits- und Architekturmodell von Wayland im Vergleich zum alten X11:
+1. Strikte Isolation (Security by Design)
+
+Unter X11 konnte jedes Programm (auch ohne Root-Rechte) den globalen Eingabestrom abhören (Keylogging) und den Zustand anderer Fenster abfragen, da alle Fenster denselben X-Server verwendeten.
+Wayland trennt die Anwendungen strikt voneinander. Jede App sieht nur ihre eigenen Fenster und erhält auch nur dann Eingaben (Tastendrücke, Maus), wenn sie selbst den Fokus hat. Ein Hintergrundprozess hat keinen Zugriff auf die Eingaben oder den Fokus anderer Anwendungen.
+2. Administratorrechte (Root) helfen hier nicht
+
+Unter X11 konnte ein Prozess mit Root-Rechten globale Events abgreifen (z. B. über /dev/input/ oder XQueryTree). Unter Wayland läuft der Display-Server (KWin) zwar mit erhöhten Rechten oder als eigener Dienst, er gibt diese Daten aber an gewöhnliche Clients (Apps) aus Sicherheitsgründen nicht weiter. Root-Rechte umgehen die Wayland-Architektur für Grafik und Eingaben in der Regel nicht, da die Protokolle (Wayland-Sockets) benutzerspezifisch gekapselt sind.
+3. Offizielle Schnittstellen (Portals & Protocols)
+
+Wenn ein Programm wissen muss, was im Fokus ist oder Eingaben verarbeiten soll, ist das nur über vom Compositor (KWin) kontrollierte Mechanismen möglich:
+
+    Accessibility (A11y)-Schnittstellen: Screenreader oder Automatisierungstools nutzen spezielle, vom Desktop freigegebene Schnittstellen (z. B. AT-SPI), die jedoch explizit konfiguriert und oft vom Benutzer genehmigt werden müssen.
+
+    XWayland-Ausnahme: Anwendungen, die unter XWayland (der Kompatibilitätsschicht für alte X11-Programme) laufen, verhalten sich manchmal noch wie unter X11 – allerdings isoliert der Compositor sie zunehmend, um globale Keylogger auszusperren.
+
+    Spezifische Wayland-Protokolle: Es gibt neuere, standardisierte Protokolle (wie den Input-Capture-Standard), die jedoch primär für Remote-Desktop-Software, Wayland-Compositor-interne Tools oder Screencasting gedacht sind. Diese erfordern meist eine explizite Freigabe über ein Freedesktop-Portal, bei dem der Nutzer dem Zugriff ausdrücklich zustimmen muss.
+
+Fazit: Aus Datenschutz- und Sicherheitsgründen blockiert Wayland genau dieses Szenario (globales Abgreifen von Fokus und Tastenanschlägen im Hintergrund) gezielt. Wenn Sie eine Anwendung entwickeln oder einsetzen möchten, die so etwas benötigt, müssen Sie auf offizielle Compositor-Schnittstellen (KDE Plasma APIs) oder Portals zurückgreifen, die den Benutzer transparent einbeziehen.
+
+ich habe ja gernichts dagegen, offizielle Schnittstellen zu verwenden. Der Weg zum Ziel ist mir egal. Ich will in meinem, von systemd gestarteten TV-Fernbedienungsprogramm, einfach nur die Tastenzuordnung der Fernbedienung an das jeweils laufene Programm anpassen
+
+Wenn es darum geht, offizielle und saubere Wege zu nutzen, gibt es unter KDE Plasma (Wayland) eine sehr elegante Lösung für dieses Problem: die D-Bus-Schnittstelle von KWin (dem Window-Manager von KDE).
+
+Da Ihr Programm als systemd-Dienst im User-Kontext (systemd --user) läuft, hat es Zugriff auf den Session-D-Bus des angemeldeten Benutzers. Über diesen Weg können Sie abfragen, welches Fenster oder welche Anwendung gerade den Fokus hat, und entsprechend die Tastenbelegung umschalten.
+Der Lösungsansatz mit offiziellen KDE-Schnittstellen
+
+KWin stellt umfassించే D-Bus-APIs bereit, über die man den Status des Window-Managers abfragen und auf Ereignisse (wie Fensterwechsel) reagieren kann.
+1. Den aktiven Prozess / das aktive Fenster per D-Bus abfragen
+
+Sie können aus Ihrem Hintergrundprogramm heraus regelmäßige Abfragen machen oder sich benachrichtigen lassen, wenn sich das aktive Fenster ändert.
+
+Ein typischer D-Bus-Aufruf (den Sie z. B. in Python, C++ oder über das Kommandozeilentool qdbus bzw. dbus-send realisieren können) sieht für KDE Plasma so aus:
+
+    Aktives Fenster ermitteln:
+    KWin bietet über D-Bus Schnittstellen an, um Informationen über das aktuelle Fenster (wie den Fenstertitel oder die Desktop-Datei/Programmkennung) zu erhalten.
+
+    Beispiel mit dem Kommandozeilentool qdbus (funktioniert im Terminal der angemeldeten Session):
+    Bash
+
+    qdbus org.KDE.KWin /KWin activeWindow
+
+    (Hinweis: Je nach genauer KDE-Plasma-Version kann der genaue Pfad oder die Methode leicht variieren, aber KWin publiziert den Status aktiv über den Session-D-Bus).
+
+2. Auf Fokuswechsel lauschen (Signal-basiert statt Polling)
+
+Statt permanent abzufragen, ist es besser, auf Signale zu lauschen. KWin sendet Signale über den D-Bus, wenn sich das aktive Fenster ändert (windowActivated).
+
+    Ihr Hintergrundprogramm registriert sich als D-Bus-Listener für dieses Signal.
+
+    Sobald ein Signal kommt, ermittelt das Programm die wmclass (z. B. org.mozilla.firefox, kodi oder vlc) des neuen Fokus-Fensters.
+
+    Anhand dieser Kennung schaltet das Programm intern die Tastenbelegung der Fernbedienung um.
+
+3. Der elegantere Weg: Ein KWin-Skript als Brücke
+
+Da Wayland-Compositor (wie KWin) den vollen Überblick über Fenster haben, schreiben viele Entwickler für solche Anwendungsfälle ein kleines KWin-Script (in JavaScript), das direkt in Plasma läuft.
+
+    Das KWin-Skript registriert sich für den Event workspace.activeWindowChanged.
+
+    Wenn sich das Fenster ändert, sendet das Skript entweder selbst eine Nachricht über D-Bus oder schreibt in einen lokalen Socket, den Ihr systemd-Hintergrunddienst abhört.
+
+Umsetzung in der Praxis (Beispielhafter Workflow)
+
+    Eingabe der Fernbedienung abfangen:
+    Ihre Fernbedienung sendet Tasten (entweder über den Linux-Kernel-Input-Treiber via /dev/input/eventX oder über ein Tool wie ir-keytable / LIRC). Ihr systemd-Dienst liest diese rohen Tastendrücke ein.
+
+    Fokus-Erkennung via D-Bus:
+    Parallel dazu hält Ihr Dienst eine Verbindung zum Session-D-Bus (DBUS_SESSION_BUS_ADDRESS) und lauscht auf Fokusänderungen von KWin.
+
+    Mapping anwenden:
+    Erkennt der Dienst, dass z. B. gerade kodi im Fokus ist, mappt er die "Pfeil-oben"-Taste der Fernbedienung auf die Kodi-Aktion. Ist der vlc-Player im Fokus, mappt er dieselbe Taste auf die VLC-Lautstärkeregelung (z. B. über die Medien-Tasten oder die VLC-HTTP-API/D-Bus-Schnittstelle von VLC).
+
+===============================================================================
+###############################################################################
+===============================================================================
+
+CLAUDE:
+
+gibt es für ein priviligiert ausgeführtes, im Hintergrund laufendes Programm unter Kubuntu 26.04 LTS unter Wayland  die Möglichkeit herauszufinden, welches Programm gerade im Focus ist und gedrückte Tasten empfängt?
+
+ich habe ja gernichts dagegen, offizielle Schnittstellen zu verwenden. Der Weg zum Ziel ist mir egal. Ich will in meinem, von systemd gestarteten TV-Fernbedienungsprogramm, einfach nur die Tastenzuordnung der Fernbedienung an das jeweils laufene Programm anpassen
+
+Ja, aber nicht über Wayland selbst. Wayland hat absichtlich kein Protokoll, mit dem ein beliebiger Client das fokussierte Fenster erfährt, und Root-Rechte ändern daran nichts. Der Weg unter KDE führt über KWin.
+
+Der Weg: KWin-Skript, das den Fokuswechsel meldet
+
+KWin lässt sich per D-Bus ein kleines JavaScript unterschieben. Das läuft im Compositor und kennt das aktive Fenster. Über callDBus() kann es Fokuswechsel an dein Programm melden. Dieselbe Technik nutzen kdotool und die KDE-Unterstützung von xremap.
+
+KWin-Skript (Plasma 6, z. B. ~/.local/share/mvt/focus.js):
+
+javascript
+function report(w) {
+    if (!w) return;
+    callDBus("de.mvt.TV", "/Focus", "de.mvt.TV.Focus", "Changed",
+             w.resourceClass, w.caption, w.pid);
+}
+workspace.windowActivated.connect(report);
+report(workspace.activeWindow);
+
+Laden (z. B. aus Python, auf dem Session-Bus):
+
+python
+import dbus
+bus = dbus.SessionBus()
+scripting = dbus.Interface(bus.get_object("org.kde.KWin", "/Scripting"),
+                           "org.kde.kwin.Scripting")
+scripting.unloadScript("mvt-focus")                      # alte Instanz entfernen
+sid = scripting.loadScript("/pfad/zu/focus.js", "mvt-focus")
+bus.get_object("org.kde.KWin", f"/Scripting/Script{sid}").run(
+    dbus_interface="org.kde.kwin.Script")
+
+Dein Programm registriert dazu einen D-Bus-Dienst de.mvt.TV mit der Methode Changed(resourceClass, caption, pid) und schaltet damit die Tastenbelegung um.
+
+Der Haken: Session-Bus und Systemdienst
+
+KWin hängt am Session-Bus des Benutzers, den ein System-Dienst als root nicht ohne Umwege erreicht. Es gibt zwei saubere Lösungen:
+
+Ein einziger User-Dienst (systemctl --user enable --now ...), der nicht als root läuft. Für /dev/input/* brauchst du dann keine Root-Rechte. Eine udev-Regel mit TAG+="uaccess" oder die Gruppe input reicht, und für Tastenausgabe gibt es /dev/uinput mit einer passenden udev-Regel. Das ist meist die einfachste Variante.
+Zwei Teile: Der privilegierte Dienst liest die Fernbedienung und erzeugt per uinput die Tasten. Ein kleiner User-Helfer lädt das KWin-Skript und meldet den Fokus per Unix-Socket oder System-Bus an den Root-Dienst.
+Zur Tastenumsetzung
+
+Wenn die Fernbedienung als evdev-Gerät erscheint (IR über rc-core oder USB-HID), machst du EVIOCGRAB auf das Gerät. Dann liest du die Tasten selbst, ordnest sie je nach resourceClass (z. B. mpv, vlc, org.kde.dolphin) um und gibst sie über ein uinput-Gerät wieder aus. Mit python-evdev ist das überschaubar.
+
+Alternativen
+kdotool bringt das Prinzip als fertiges Kommandozeilenwerkzeug mit (kdotool getactivewindow getwindowclassname). Es lädt intern ebenfalls Skripte, ist aber eher zum Abfragen als für Ereignisse gedacht.
+Das Protokoll org_kde_plasma_window_management liefert dieselben Informationen, ist aber nur für ausdrücklich freigegebene Clients erlaubt. Das ist deutlich aufwendiger als das Skript.
+wlr-foreign-toplevel-management unterstützt KWin nicht.
+
+Wenn du mir sagst, ob die Fernbedienung per IR/lirc, evdev oder als Tastatur-HID ankommt, kann ich dir das Gerüst für den Dienst konkret ausschreiben.
+
+
+
+

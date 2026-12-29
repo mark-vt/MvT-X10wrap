@@ -1,0 +1,9 @@
+[Unit]
+Description=VLC X10 Launcher
+After=graphical-session.target
+Wants=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/vlc
+Restart=no

@@ -1,0 +1,41 @@
+[Unit]
+Description=MHL X10 Keyboard Wrapper
+DefaultDependencies=no
+After=systemd-udev-settle.service
+Before=display-manager.service
+Before=graphical.target
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=simple
+#Type=notify
+#NotifyAccess=main
+#ExecStart=/home/markus/myCode/C/MHL-X10-wrapper -d 30000
+ExecStart=/usr/local/bin/MHL-X10-wrapper -d 30000
+Restart=always
+RestartSec=3
+
+User=root
+Group=root
+
+# DBus + GUI Umgebung
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=/home/markus/.Xauthority
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+
+# AmbientCapabilities=CAP_SYS_ADMIN CAP_SYS_RAWIO
+StandardOutput=journal
+StandardError=journal
+
+KillMode=control-group
+TimeoutStopSec=2
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+#WantedBy=multi-user.target
+WantedBy=graphical.target
+WantedBy=display-manager.service

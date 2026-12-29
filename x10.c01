@@ -1,0 +1,391 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <linux/input.h>
+#include <linux/uinput.h>
+#include <string.h>
+#include <errno.h>
+
+// ========================== Definitions =====================================
+
+#define DEBUG_FLAG 1
+
+#define DEBOUNCE_us 120000     // Debounce keys, value in uSec, 120'000 = is 120ms
+
+#define DEVICE "/dev/input/by-id/usb-X10_Wireless_Technology_Inc_USB_Receiver-event-if00"
+#define VLC_DBUS_CMD \
+"qdbus org.mpris.MediaPlayer2.vlc " \
+"/org/mpris/MediaPlayer2 " \
+"org.mpris.MediaPlayer2.Player.PlayPause"
+
+#define PRF if(DEBUG_FLAG) printf("%s\n", __func__)
+
+#define K_RELEASED (0)
+#define K_PRESSED  (1)
+#define K_REPEATED (2)
+
+// ========================== Code Definitions ================================
+void send_key_full(int key);
+
+// ========================== VARIABLES =======================================
+
+int fd_out;
+struct input_event ev;
+
+int usedOutputKeys[] = {
+    KEY_F4, KEY_ESC, KEY_SPACE, KEY_ENTER, KEY_PAGEDOWN, KEY_PAGEUP,
+    KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN,
+    KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT,
+    KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9,
+    KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I,
+    KEY_J, KEY_K, KEY_L, KEY_M, KEY_N, KEY_O, KEY_P, KEY_Q, KEY_R,
+    KEY_S, KEY_T, KEY_U, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z,
+    KEY_COMMA, KEY_DOT, KEY_MINUS,
+    KEY_KPPLUS, KEY_KPMINUS, KEY_KPENTER, KEY_KPCOMMA, KEY_KPSLASH, KEY_KPASTERISK,
+    KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP
+};
+const int numOutKeys = sizeof(usedOutputKeys) / sizeof(usedOutputKeys[0]);
+
+// ========================== CODE ============================================
+
+// Check if VLC is already running
+int vlc_running(void)
+{
+    return system("pgrep -x vlc > /dev/null") == 0;
+}
+
+// Start VLC
+int vlc_start(void)
+{
+    return system("vlc >/dev/null 2>&1 &") == 0;
+}
+
+// Bring VLC to the front and put focus on it (and then toggle fullscreen/window)
+int vlc_raise(void)
+{
+    int result =0;
+    int toggle = 0;
+    if( system(
+        "qdbus org.mpris.MediaPlayer2.vlc "
+        "/org/mpris/MediaPlayer2 "
+        "org.mpris.MediaPlayer2.Raise" ) == 0)
+    {
+        usleep(100000);
+
+        send_key_full(KEY_F);
+        /*
+        if( toggle )
+        {
+            result = system("qdbus org.mpris.MediaPlayer2.vlc "
+                            "/org/mpris/MediaPlayer2 "
+                            "org.freedesktop.DBus.Properties.Set "
+                            "org.mpris.MediaPlayer2.Player Fullscreen boolean:true");
+        }
+        else
+        {
+            result = system("qdbus org.mpris.MediaPlayer2.vlc "
+                            "/org/mpris/MediaPlayer2 "
+                            "org.freedesktop.DBus.Properties.Set "
+                            "org.mpris.MediaPlayer2.Player Fullscreen boolean:false");
+        } */
+        toggle ^= 1;
+    }
+    return result;
+}
+
+// - - - - - - - - - - - - - - - - - - - - - -
+
+int dolphin_start(void)
+{
+    int running = system("pgrep -x dolphin > /dev/null");
+
+    if (running == 0) {
+        // Dolphin läuft → Fenster in den Vordergrund
+        system("wmctrl -xa dolphin");
+    } else {
+        // Dolphin läuft nicht → starten
+        system("dolphin &");
+    }
+
+    return 0;
+}
+
+// - - - - - - - - - - - - - - - - - - - - - -
+
+void send_key_half(int key, int state)
+{
+    struct input_event evnt;
+
+    memset(&evnt, 0, sizeof(evnt));
+    evnt.type = EV_KEY;
+    evnt.code = key;
+    evnt.value = state;
+    write(fd_out, &evnt, sizeof(evnt));
+
+    evnt.type = EV_SYN;
+    evnt.code = SYN_REPORT;
+    write(fd_out, &evnt, sizeof(evnt));
+}
+
+void send_key_full(int key)
+{
+    struct input_event evnt;
+
+    memset(&evnt, 0, sizeof(evnt));
+    evnt.type = EV_KEY;
+    evnt.code = key;
+    evnt.value = K_PRESSED;
+    write(fd_out, &evnt, sizeof(evnt));
+
+    evnt.value = K_RELEASED;
+    write(fd_out, &evnt, sizeof(evnt));
+
+    evnt.type = EV_SYN;
+    evnt.code = SYN_REPORT;
+    write(fd_out, &evnt, sizeof(evnt));
+}
+
+void send_key_combi(int key1, int key2)
+{
+    struct input_event evnt;
+
+    memset(&evnt, 0, sizeof(evnt));
+    evnt.type = EV_KEY;
+    evnt.code = key1;
+    evnt.value = K_PRESSED;
+    write(fd_out, &evnt, sizeof(evnt));
+
+    evnt.code = key2;
+    write(fd_out, &evnt, sizeof(evnt));
+
+    evnt.value = K_RELEASED;
+    write(fd_out, &evnt, sizeof(evnt));
+
+    evnt.code = key1;
+    write(fd_out, &evnt, sizeof(evnt));
+
+    evnt.type = EV_SYN;
+    evnt.code = SYN_REPORT;
+    write(fd_out, &evnt, sizeof(evnt));
+}
+
+// - - - - - - - - - - - - - - - - - - - - - -
+
+void fkt_POWER(void)       { PRF; send_key_combi(KEY_LEFTALT, KEY_F4); }
+// - - -
+void fkt_TV( void )
+{
+    if (!vlc_running()) {
+        printf("Starting VLC\n");
+        vlc_start();
+    } else {
+        printf("Raising VLC\n");
+        vlc_raise();
+    }
+}
+void fkt_VIDEO(void)       { PRF; }
+void fkt_DVD(void)         { PRF; }
+// - - -
+void fkt_TEXT(void)        { PRF; dolphin_start(); }
+void fkt_AUDIO(void)       { PRF; }
+void fkt_RADIO(void)       { PRF; }
+// - - -
+void fkt_EPG(void)         { PRF; }
+void fkt_IMAGES(void)      { PRF; }
+void fkt_INFO(void)        { PRF; send_key_combi(KEY_LEFTCTRL,KEY_J);  }
+// - - -
+void fkt_MENU(void)        { PRF; }
+void fkt_LEFT(void)        { PRF; send_key_full(KEY_LEFT); }
+void fkt_UP(void)          { PRF; send_key_full(KEY_UP); }
+void fkt_OK(void)          { PRF; send_key_full(KEY_ENTER); }
+void fkt_DOWN(void)        { PRF; send_key_full(KEY_DOWN); }
+void fkt_RIGHT(void)       { PRF; send_key_full(KEY_RIGHT); }
+void fkt_BACK(void)        { PRF; send_key_full(KEY_ESC); }
+// - - -
+void fkt_VOLUMEUP(void)    { PRF; send_key_full(KEY_VOLUMEUP); }
+void fkt_VOLUMEDOWN(void)  { PRF; send_key_full(KEY_VOLUMEDOWN); }
+void fkt_MUTE(void)        { PRF; send_key_full(KEY_MUTE); }
+void fkt_SELECT(void)      { PRF; send_key_full(KEY_F); }
+void fkt_CHANNELUP(void)   { PRF; send_key_full(KEY_N); }
+void fkt_CHANNELDOWN(void) { PRF; send_key_full(KEY_P); }
+void fkt_LAST(void)        { PRF; }
+// - - -
+void fkt_RED(void)         { PRF; }
+void fkt_GREEN(void)       { PRF; send_key_full(KEY_V); }
+void fkt_YELLOW(void)      { PRF; }
+void fkt_BLUE(void)        { PRF; }
+// - - -
+void fkt_STOP(void)        { PRF; send_key_full(KEY_S); }
+void fkt_PAUSE(void)       { PRF; send_key_full(KEY_SPACE); }
+void fkt_PLAY(void)        { PRF; send_key_full(KEY_SPACE); }
+// - - -
+void fkt_PREVIOUS(void)    { PRF; send_key_combi(KEY_LEFTCTRL,KEY_LEFT); }
+void fkt_CAMERA(void)      { PRF; send_key_full(KEY_A); }
+void fkt_NEXT(void)        { PRF; send_key_combi(KEY_LEFTCTRL,KEY_RIGHT); }
+// - - -
+void fkt_REWIND(void)      { PRF; send_key_combi(KEY_LEFTALT, KEY_LEFT); }
+void fkt_RECORD(void)      { PRF; }
+void fkt_FORWARD(void)     { PRF; send_key_combi(KEY_LEFTALT, KEY_RIGHT); }
+// - - -
+void fkt_NUMERIC_0(void)   { PRF; send_key_full(KEY_0); }
+void fkt_NUMERIC_1(void)   { PRF; send_key_full(KEY_1); }
+void fkt_NUMERIC_2(void)   { PRF; send_key_full(KEY_2); }
+void fkt_NUMERIC_3(void)   { PRF; send_key_full(KEY_3); }
+void fkt_NUMERIC_4(void)   { PRF; send_key_full(KEY_4); }
+void fkt_NUMERIC_5(void)   { PRF; send_key_full(KEY_5); }
+void fkt_NUMERIC_6(void)   { PRF; send_key_full(KEY_6); }
+void fkt_NUMERIC_7(void)   { PRF; send_key_full(KEY_7); }
+void fkt_NUMERIC_8(void)   { PRF; send_key_full(KEY_8); }
+void fkt_NUMERIC_9(void)   { PRF; send_key_full(KEY_9); }
+
+// - - - - - - - - - - - - - - - - - - - - - -
+
+void (*inputKeys[])(void) = {
+    [103] = fkt_UP,
+    [105] = fkt_LEFT,
+    [106] = fkt_RIGHT,
+    [108] = fkt_DOWN,
+    [113] = fkt_MUTE,
+    [114] = fkt_VOLUMEDOWN,
+    [115] = fkt_VOLUMEUP,
+    [116] = fkt_POWER,
+    [119] = fkt_PAUSE,
+    [128] = fkt_STOP,
+    [139] = fkt_MENU,
+    [158] = fkt_BACK,
+    [159] = fkt_FORWARD,
+    [167] = fkt_RECORD,
+    [168] = fkt_REWIND,
+    [207] = fkt_PLAY,
+    [212] = fkt_CAMERA,
+    [352] = fkt_OK,
+    [353] = fkt_SELECT,
+    [358] = fkt_INFO,
+    [365] = fkt_EPG,
+    [377] = fkt_TV,
+    [385] = fkt_RADIO,
+    [388] = fkt_TEXT,
+    [389] = fkt_DVD,
+    [392] = fkt_AUDIO,
+    [393] = fkt_VIDEO,
+    [398] = fkt_RED,
+    [399] = fkt_GREEN,
+    [400] = fkt_YELLOW,
+    [401] = fkt_BLUE,
+    [402] = fkt_CHANNELUP,
+    [403] = fkt_CHANNELDOWN,
+    [405] = fkt_LAST,
+    [407] = fkt_NEXT,
+    [412] = fkt_PREVIOUS,
+    [442] = fkt_IMAGES,
+    [512] = fkt_NUMERIC_0,
+    [513] = fkt_NUMERIC_1,
+    [514] = fkt_NUMERIC_2,
+    [515] = fkt_NUMERIC_3,
+    [516] = fkt_NUMERIC_4,
+    [517] = fkt_NUMERIC_5,
+    [518] = fkt_NUMERIC_6,
+    [519] = fkt_NUMERIC_7,
+    [520] = fkt_NUMERIC_8,
+    [521] = fkt_NUMERIC_9
+};
+const unsigned int numInpKeys = sizeof(inputKeys) / sizeof(inputKeys[0]);
+
+// - - - - - - - - - - - - - - - - - - - - - -
+
+int main(void) {
+    int fd_in, i;
+    unsigned int event;
+    unsigned int event_last = 0;
+    unsigned long long int us_now;
+    unsigned long long int us_last = 0;
+    unsigned long long int us_delta;
+    struct uinput_setup usetup;
+
+    // - - - - - - - - - - - - - - - - - - - - - - -
+
+    /* 1 /dev/uinput öffnen */
+    fd_out = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+    if (fd_out < 0) {
+        perror("open /dev/uinput");
+        return 1;
+    }
+
+    /* 2 activate Event-Types */
+    ioctl(fd_out, UI_SET_EVBIT, EV_KEY);
+    ioctl(fd_out, UI_SET_EVBIT, EV_SYN);
+
+    /* 3 publish/specify/configure keys we want to send */
+    for( i=0; i < numOutKeys; i++)
+        ioctl(fd_out, UI_SET_KEYBIT, usedOutputKeys[i]);
+
+    /* 4 define our new device */
+    memset(&usetup, 0, sizeof(usetup));
+    usetup.id.bustype = BUS_USB;
+    usetup.id.vendor  = 0x1234;
+    usetup.id.product = 0x5678;
+    strcpy(usetup.name, "M-H-L_X10_Mapper");
+
+    /* 5 create our output device */
+    ioctl(fd_out, UI_DEV_SETUP, &usetup);
+    ioctl(fd_out, UI_DEV_CREATE);
+
+    // - - - - - - - - - - - - - - - - - - - - - - -
+
+    /* Open my raw input device */
+    fd_in = open(DEVICE, O_RDONLY);
+    if (fd_in < 0) {
+        perror("open");
+        return 1;
+    }
+
+    /* Listen to events from this raw input device */
+    printf("Listening on %s …\n", DEVICE);
+    while (1)
+    {
+        // finish if we cannot read from it
+        ssize_t n = read(fd_in, &ev, sizeof(ev));
+        if (n < (ssize_t)sizeof(ev))
+        {
+            perror("read");
+            break;
+        }
+
+        // We only care about Key-Events, others discarded/ignored
+        if (ev.type == EV_KEY) {
+
+            // ev.value:  0 = release, 1=press, 2 = repeat
+            if (ev.value == K_PRESSED) {
+                us_now = ev.time.tv_sec;       // put seconds to variable
+                us_now *= 1000000;             // x 1 million = micro seconds
+                us_now += ev.time.tv_usec;     // add microsecond part
+                us_delta = us_now - us_last;   // delta T to previous event
+                event = ev.code;               // get code of key ()
+                // if same key as last time and inside DEBOUNCE time -> ignore
+                if( (event == event_last) && (us_delta < DEBOUNCE_us ) )
+                {
+                    printf("Debounce:0x%x %llu\n", event, us_delta );
+                }
+                else
+                {
+                    printf("Key pressed → 0x%x (=%u) at %lu.%lu\n",
+                            event, event, ev.time.tv_sec, ev.time.tv_usec);
+                    // Check for valid Event code and call respective function
+                    if( (event < numInpKeys) && (inputKeys[event] != 0) )
+                        inputKeys[event]();
+                    event_last = event;
+                }
+                // remember this time for next event for debouncing
+                us_last = us_now;
+            }
+        }
+    }
+
+    // - - - - - - - - - - - - - - - - - - - - - -
+
+    close(fd_out);
+    close(fd_in);
+    return 0;
+}

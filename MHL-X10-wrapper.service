@@ -1,0 +1,50 @@
+[Unit]
+Description=MHL X10 Keyboard Wrapper
+# Prüfung: Gib lsinput oder cat /proc/bus/input/devices ein und schau, ob deine
+# Tastatur dort mehrfach mit identischen Namen oder Pfaden auftaucht.
+# Warte explizit auf den Input-Layer
+#After=local-fs.target systemd-udev-settle.service
+#Wants=systemd-udev-settle.service
+#BindsTo=dev-input-by\x2did-usb\x2dX10_Wireless_Technology_Inc_USB_Receiver\x2devent\x2dif00.device
+#       dev-input-by\x2did-usb\x2dX10_Wireless_Technology_Inc_USB_Receiver\x2devent\x2dif00.device
+#After=dev-input-by\x2did-usb\x2dX10_Wireless_Technology_Inc_USB_Receiver\x2devent\x2dif00.device
+
+
+# Wenn dein Programm grafische Umgebungsvariablen braucht,
+# sollte es erst starten, wenn der User-Kontext bereit ist.
+# After=display-manager.service
+
+[Service]
+Type=simple
+# Ein kleiner interner Verzug direkt im Service-Start (0.5 - 1 Sekunde)
+# hilft oft mehr als After=, da es das "Einschalt-Rauschen" überbrückt.
+#ExecStartPre=/bin/sleep 3
+#ExecStart=/home/markus/myCode/C/MHL-X10-wrapper -d 30000
+ExecStart=/usr/local/bin/MHL-X10-wrapper -d 30000
+Restart=always
+RestartSec=5
+
+User=root
+Group=root
+
+# DBus + GUI Umgebung
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=/home/markus/.Xauthority
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+
+# AmbientCapabilities=CAP_SYS_ADMIN CAP_SYS_RAWIO
+StandardOutput=journal
+StandardError=journal
+
+KillMode=control-group
+TimeoutStopSec=2
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+#WantedBy=multi-user.target
+#WantedBy=graphical.target
+WantedBy=network.target
